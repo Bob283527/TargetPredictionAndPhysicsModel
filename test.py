@@ -1,6 +1,7 @@
 import cv2          # magic eye tool. let rock computer see
 import time         # sun clock. tell when thing happen
 import os           # look for file in cave
+import csv          # write number table
 import numpy as np  # big counting stick. do math good
 
 # ===== numbers you can change =====
@@ -10,6 +11,7 @@ CAM_H = 0.8         # how high eye sit above ground (meter). go measure!
 RIM = 0.5           # pretend catch height (meter). no trashcan yet, only pretend
 g = 9.81            # sky pull. make all thing fall
 LOW, HIGH = (25, 150, 80), (45, 255, 255)   # ball color range (HSV). yellow-green
+USE_KALMAN = False  # True = smooth dots before guess. press k to switch
 
 
 # ===== guess where ball go =====
@@ -36,9 +38,38 @@ def predict(t, p):
     if disc < 0:                  # ball never go that high. no answer
         return None, rms
     T = (vz + np.sqrt(disc)) / g  # pick later time. that when ball fall down
+    if not np.isfinite(T) or T <= 0:   # silly time? no answer
+        return None, rms
 
     # put time in line. get landing spot (forward, left)
     return np.array([x0 + vx*T, y0 + vy*T]), rms
+
+
+# ===== smoother (Kalman filter). only used during throw =====
+class Smoother:
+    def __init__(self, t, p):
+        self.t = t
+        self.x = np.r_[p, 0.0, 0.0, 0.0]                 # spot, then speed
+        self.P = np.diag([0.01, 0.01, 0.01, 25, 25, 25])  # ug not know speed yet
+        self.R = np.diag([0.10, 0.02, 0.02])**2          # forward most wiggly
+
+    def update(self, t, p):
+        dt = t - self.t
+        self.t = t
+        A = np.eye(6)
+        A[:3, 3:] = dt*np.eye(3)
+        # guess where ball go, sky pull included
+        self.x = A @ self.x
+        self.x[2] -= 0.5*g*dt**2
+        self.x[5] -= g*dt
+        # small push from air and surprise
+        G = np.vstack([0.5*dt**2*np.eye(3), dt*np.eye(3)])
+        self.P = A @ self.P @ A.T + G @ G.T
+        # mix guess with what eye see
+        K = self.P[:, :3] @ np.linalg.inv(self.P[:3, :3] + self.R)
+        self.x = self.x + K @ (p - self.x[:3])
+        self.P = self.P - K @ self.P[:3, :]
+        return self.x[:3].copy()
 
 
 # ===== make number pretty for screen =====
@@ -50,3 +81,10 @@ def cm(a):
     # turn meter into centimeter
     return "--" if a is None else f"{a*100:.1f} cm"
 
+
+# ===== smart brain from Teachable Machine =====
+HERE = os.path.dirname(os.path.abspath(__file__))   # folder where code live
+MODEL_FILE = os.path.join(HERE, "keras_model.h5")
+LABEL_FILE = os.path.join(HERE, "labels.txt")
+SURE = 0.8      # how sure brain must be (0 to 1). say "ball" only if this sure
+model = None    # no brain yet
