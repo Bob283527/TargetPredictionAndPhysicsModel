@@ -88,3 +88,41 @@ MODEL_FILE = os.path.join(HERE, "keras_model.h5")
 LABEL_FILE = os.path.join(HERE, "labels.txt")
 SURE = 0.8      # how sure brain must be (0 to 1). say "ball" only if this sure
 model = None    # no brain yet
+
+if os.path.exists(MODEL_FILE):
+    import tf_keras
+
+    # old brain file have extra word "groups". ug throw it away
+    class FixLayer(tf_keras.layers.DepthwiseConv2D):
+        def __init__(self, *args, **kwargs):
+            kwargs.pop("groups", None)
+            super().__init__(*args, **kwargs)
+
+    model = tf_keras.models.load_model(
+        MODEL_FILE, compile=False,
+        custom_objects={"DepthwiseConv2D": FixLayer})
+    # each line look like "0 ball". keep only name
+    with open(LABEL_FILE) as f:
+        names = [line.split(maxsplit=1)[1].strip().lower()
+                 for line in f if line.strip()]
+    if "ball" not in names:
+        raise SystemExit("Name one Teachable Machine class: ball")
+    BALL_ID = names.index("ball")
+    print("brain loaded")
+else:
+    print("no keras_model.h5. color only. press s to save training pictures")
+
+def crop(picture, blob):
+    # cut square around blob, little bit bigger than blob
+    (x, y), r = cv2.minEnclosingCircle(blob)
+    half = int(r*1.4)
+    x, y = int(x), int(y)
+    piece = picture[max(y-half, 0):y+half, max(x-half, 0):x+half]
+    return cv2.resize(piece, (224, 224))   # brain want 224 x 224
+
+def is_ball(picture, blob):
+    # brain want RGB color, numbers from -1 to 1
+    img = cv2.cvtColor(crop(picture, blob), cv2.COLOR_BGR2RGB)
+    x = img.astype(np.float32)[None] / 127.5 - 1
+    score = np.asarray(model(x, training=False))[0][BALL_ID]
+    return score >= SURE
