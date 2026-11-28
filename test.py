@@ -154,3 +154,41 @@ if os.path.exists(MODEL_FILE):
     print("brain loaded")
 else:
     print("no keras_model.h5. color only. press s to save training pictures")
+
+def crop(picture, blob):
+    # cut square around blob, little bit bigger than blob
+    (x, y), r = cv2.minEnclosingCircle(blob)
+    half = int(r*1.4)
+    x, y = int(x), int(y)
+    piece = picture[max(y-half, 0):y+half, max(x-half, 0):x+half]
+    return cv2.resize(piece, (224, 224))   # brain want 224 x 224
+
+def is_ball(picture, blob):
+    # brain want RGB color, numbers from -1 to 1
+    img = cv2.cvtColor(crop(picture, blob), cv2.COLOR_BGR2RGB)
+    x = img.astype(np.float32)[None] / 127.5 - 1
+    score = np.asarray(model(x, training=False))[0][BALL_ID]
+    return score >= SURE
+
+
+# ===== wake up eye =====
+# 0 = first camera ug find. Windows (nt) use DSHOW way, more happy
+cap = cv2.VideoCapture(CAMERA, cv2.CAP_DSHOW if os.name == "nt" else cv2.CAP_ANY)
+# ask new eye for big fast picture
+cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+cap.set(cv2.CAP_PROP_FPS, 120)
+# eye tell what it really give
+print("camera:", cap.get(cv2.CAP_PROP_FRAME_WIDTH), "x",
+      cap.get(cv2.CAP_PROP_FRAME_HEIGHT), "fps", cap.get(cv2.CAP_PROP_FPS))
+if not cap.isOpened():       # eye no open? ug quit
+    raise SystemExit("Could not open the camera")
+
+# ug memory
+ts, pts, guesses = [], [], []   # times, ball spots, old guesses
+prev = None                     # last time and spot ug see ball
+prev_px = None                  # last spot in picture (across, down)
+locked = False                  # camera light and color locked?
+pred = rms = actual = first_err = last_err = None   # answers. empty for now
+
