@@ -114,3 +114,43 @@ def find_streak(hsv, motion):
             found.append((area, x, y, short/2))      # width of streak = ball width
     return found
 
+
+# ===== make number pretty for screen =====
+def fmt(a):
+    # no number? show --
+    return "--" if a is None else ", ".join(f"{x:.2f}" for x in a)
+
+def cm(a):
+    # turn meter into centimeter
+    return "--" if a is None else f"{a*100:.1f} cm"
+
+
+# ===== smart brain from Teachable Machine =====
+HERE = os.path.dirname(os.path.abspath(__file__))   # folder where code live
+MODEL_FILE = os.path.join(HERE, "keras_model.h5")
+LABEL_FILE = os.path.join(HERE, "labels.txt")
+SURE = 0.8      # how sure brain must be (0 to 1). say "ball" only if this sure
+model = None    # no brain yet
+
+if os.path.exists(MODEL_FILE):
+    import tf_keras
+
+    # old brain file have extra word "groups". ug throw it away
+    class FixLayer(tf_keras.layers.DepthwiseConv2D):
+        def __init__(self, *args, **kwargs):
+            kwargs.pop("groups", None)
+            super().__init__(*args, **kwargs)
+
+    model = tf_keras.models.load_model(
+        MODEL_FILE, compile=False,
+        custom_objects={"DepthwiseConv2D": FixLayer})
+    # each line look like "0 ball". keep only name
+    with open(LABEL_FILE) as f:
+        names = [line.split(maxsplit=1)[1].strip().lower()
+                 for line in f if line.strip()]
+    if "ball" not in names:
+        raise SystemExit("Name one Teachable Machine class: ball")
+    BALL_ID = names.index("ball")
+    print("brain loaded")
+else:
+    print("no keras_model.h5. color only. press s to save training pictures")
