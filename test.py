@@ -192,3 +192,44 @@ prev_px = None                  # last spot in picture (across, down)
 locked = False                  # camera light and color locked?
 pred = rms = actual = first_err = last_err = None   # answers. empty for now
 
+# ===== ug click ball, eye learn ball color =====
+hsv = None   # color picture. empty for now
+
+def pick(event, x, y, flags, param):
+    global LOW, HIGH, picked, last, checked
+    # right click = ug forget color, start over
+    if event == cv2.EVENT_RBUTTONDOWN:
+        picked, last = False, None
+        LOW, HIGH = (0, 0, 0), (0, 0, 0)
+        print("color forgot. left click ball")
+        return
+    # only left click on camera picture count
+    if event != cv2.EVENT_LBUTTONDOWN or hsv is None:
+        return
+    if x >= hsv.shape[1] or y >= hsv.shape[0]:
+        return
+    # grab small patch where ug click. take middle color
+    patch = hsv[max(y-3, 0):y+4, max(x-3, 0):x+4].reshape(-1, 3)
+    hue, sat, val = (int(n) for n in np.median(patch, axis=0))
+    low = (max(hue-8, 0), max(sat-60, 80), max(val-70, 40))
+    high = (min(hue+8, 179), 255, 255)
+    # click again = add more shade. range grow bigger
+    if picked:
+        low = tuple(min(i, j) for i, j in zip(low, LOW))
+        high = tuple(max(i, j) for i, j in zip(high, HIGH))
+    LOW, HIGH, picked = low, high, True
+    last = (time.monotonic(), x, y)   # ball is here. look here
+    checked = last[0]                 # human say ball. trust human
+    print("new color", LOW, HIGH)
+
+picked = False   # ug not click yet
+checked = 0      # when brain last check ball
+last = None      # when and where ug last see ball (time, across, down)
+cv2.namedWindow("track")               # make window
+cv2.setMouseCallback("track", pick)    # window tell ug about click
+
+
+# ===== write each throw in table =====
+LOG_FILE = os.path.join(HERE, "prediction_log.csv")
+fit_pts = []       # dots ug use for guess (raw or smooth)
+smoother = None
